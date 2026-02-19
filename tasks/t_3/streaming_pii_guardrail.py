@@ -12,51 +12,77 @@ from tasks._constants import DIAL_URL, API_KEY
 class PresidioStreamingPIIGuardrail:
 
     def __init__(self, buffer_size: int =100, safety_margin: int = 20):
-        #TODO:
+        # TODO:
         # 1. Create dict with language configurations: {"nlp_engine_name": "spacy","models": [{"lang_code": "en", "model_name": "en_core_web_sm"}]}
         #    Read more about it here: https://microsoft.github.io/presidio/tutorial/05_languages/
+        cfg = {
+            "nlp_engine_name": "spacy",
+            "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
+        }
         # 2. Create NlpEngineProvider with created configurations
+        nep = NlpEngineProvider(nlp_configuration=cfg)
         # 3. Create AnalyzerEngine, as `nlp_engine` crate engine by crated provider (will be used as obj var later)
+        self.nlp_engine = AnalyzerEngine(nlp_engine=nep.create_engine())
+        all_nlp_entities = self.nlp_engine.get_supported_entities("en")
+        self.nlp_entities = [
+            x
+            for x in all_nlp_entities
+            if x
+            not in {"EMAIL", "EMAIL_ADDRESS", "PERSON", "PHONE_NUMBER", "ORGANIZATION", "URL"}
+        ]
         # 4. Create AnonymizerEngine (will be used as obj var later)
+        self.an_engine = AnonymizerEngine()
         # 5. Create buffer as empty string (here we will accumulate chunks content and process it, will be used as obj var late)
+        self.buffer = ""
         # 6. Create buffer_size as `buffer_size` (will be used as obj var late)
+        self.buffer_size = buffer_size
         # 7. Create safety_margin as `safety_margin` (will be used as obj var late)
-        raise NotImplementedError
+        self.safety_margin = safety_margin
 
     def process_chunk(self, chunk: str) -> str:
-        #TODO:
+        # TODO:
         # 1. Check if chunk is present, if not then return chunk itself
+        if not chunk:
+            return chunk
         # 2. Accumulate chunk to `buffer`
+        self.buffer += chunk
 
         if len(self.buffer) > self.buffer_size:
             safe_length = len(self.buffer) - self.safety_margin
             for i in range(safe_length - 1, max(0, safe_length - 20), -1):
-                if self.buffer[i] in ' \n\t.,;:!?':
+                if self.buffer[i] in " \n\t.,;:!?":
                     safe_length = i
                     break
 
             text_to_process = self.buffer[:safe_length]
 
-            #TODO:
+            # TODO:
             # 1. Get results with analyzer by method analyze, text is `text_to_process`, language is 'en'
+            results = self.nlp_engine.analyze(text_to_process, "en", self.nlp_entities)
             # 2. Anonymize content, use anonymizer method anonymize with such params:
             #       - text=text_to_process
             #       - analyzer_results=results
+            final_result = self.an_engine.anonymize(text_to_process, results)
             # 3. Set `buffer` as `buffer[safe_length:]`
+            self.buffer = self.buffer[safe_length:]
             # 4. Return anonymized text
-            raise NotImplementedError
+            return final_result.text
 
         return ""
 
     def finalize(self) -> str:
-        #TODO:
+        # TODO:
         # 1. Check if `buffer` is present, otherwise return empty string
+        if not self.buffer:
+            return ""
         # 2. Analyze `buffer`
+        results = self.nlp_engine.analyze(self.buffer, "en", self.nlp_entities)
         # 3. Anonymize `buffer` with analyzed results
+        final_result = self.an_engine.anonymize(self.buffer, results)
         # 4. Set `buffer` as empty string
+        self.buffer = ""
         # 5. Return anonymized text
-        raise NotImplementedError
-
+        return final_result.text
 
 class StreamingPIIGuardrail:
     """
@@ -194,14 +220,31 @@ PROFILE = """
 
 #TODO:
 # Create AzureChatOpenAI client, model to use `gpt-4.1-nano-2025-04-14` (or any other mini or nano models)
+llm = AzureChatOpenAI(
+    streaming=True,
+    temperature=0.0,
+    azure_deployment="gpt-4.1-nano-2025-04-14",
+    azure_endpoint=DIAL_URL,
+    api_key=SecretStr(API_KEY),
+    api_version="",
+)
 
 def main():
     #TODO:
     # 1. Create PresidioStreamingPIIGuardrail or StreamingPIIGuardrail
+    gr = PresidioStreamingPIIGuardrail()
     # 2. Create list of messages with system prompt and profile
+    messages = [SystemMessage(SYSTEM_PROMPT), HumanMessage(PROFILE)]
     # 3. Create console chat with LLM, preserve history there and while streaming filter content with streaming guardrail
-    raise NotImplementedError()
-
+    while True:
+        user_question = input("\n> ").strip()
+        if user_question.lower() in ["quit", "exit"]:
+            break
+        messages.append(HumanMessage(user_question))
+        for chunk in llm.stream(messages):
+            print(gr.process_chunk(chunk.content), end="", flush=True)
+        print(gr.finalize(), end="", flush=True)
+        print("")
 
 
 main()
